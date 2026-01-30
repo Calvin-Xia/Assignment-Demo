@@ -1,0 +1,24 @@
+appId: com.assignmentboard.app
+productName: Assignment Board
+directories:
+  output: release
+  buildResources: resources
+files:
+  - dist/**/*
+  - dist-electron/**/*
+  - node_modules/better-sqlite3/**/*
+extraResources:
+  - from: node_modules/better-sqlite3/build/Release/better_sqlite3.node
+    to: app.asar.unpacked/node_modules/better-sqlite3/build/Release/better_sqlite3.node
+win:
+  target:
+    - target: nsis
+      arch:
+        - x64
+  icon: resources/icon.ico
+nsis:
+  oneClick: false
+  allowToChangeInstallationDirectory: true
+  createDesktopShortcut: true
+  createStartMenuShortcut: true
+  shortcutName: Assignment Board
