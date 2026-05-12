@@ -3,6 +3,7 @@ import { eq, and, asc, desc } from 'drizzle-orm'
 import { getConnection } from '../db'
 import { tasks, resources, comments, type NewTask, type Task, type NewResource, type Resource, type NewComment, type Comment } from '../db/schema'
 import { v4 as uuidv4 } from 'uuid'
+import { broadcastToRenderers } from './events'
 
 export function registerTaskHandlers(): void {
   // 获取作业下的所有任务
@@ -35,7 +36,7 @@ export function registerTaskHandlers(): void {
   })
 
   // 创建任务
-  ipcMain.handle('task:create', async (_, data: Omit<NewTask, 'id' | 'createdAt' | 'updatedAt'>): Promise<Task> => {
+  ipcMain.handle('task:create', async (event, data: Omit<NewTask, 'id' | 'createdAt' | 'updatedAt'>): Promise<Task> => {
     const db = getConnection()
     if (!db) throw new Error('Database not connected')
 
@@ -55,11 +56,12 @@ export function registerTaskHandlers(): void {
     }
 
     await db.insert(tasks).values(newTask)
+    broadcastToRenderers('task:created', newTask as Task, event.sender.id)
     return newTask as Task
   })
 
   // 更新任务
-  ipcMain.handle('task:update', async (_, id: string, data: Partial<Omit<NewTask, 'id' | 'createdAt'>>): Promise<Task> => {
+  ipcMain.handle('task:update', async (event, id: string, data: Partial<Omit<NewTask, 'id' | 'createdAt'>>): Promise<Task> => {
     const db = getConnection()
     if (!db) throw new Error('Database not connected')
 
@@ -72,11 +74,12 @@ export function registerTaskHandlers(): void {
     const updated = result[0]
 
     if (!updated) throw new Error('Task not found')
+    broadcastToRenderers('task:updated', updated as Task, event.sender.id)
     return updated as Task
   })
 
   // 更新任务状态
-  ipcMain.handle('task:updateStatus', async (_, id: string, status: string): Promise<Task> => {
+  ipcMain.handle('task:updateStatus', async (event, id: string, status: string): Promise<Task> => {
     const db = getConnection()
     if (!db) throw new Error('Database not connected')
 
@@ -89,6 +92,7 @@ export function registerTaskHandlers(): void {
     const updated = result[0]
 
     if (!updated) throw new Error('Task not found')
+    broadcastToRenderers('task:updated', updated as Task, event.sender.id)
     return updated as Task
   })
 
@@ -116,11 +120,18 @@ export function registerTaskHandlers(): void {
   })
 
   // 删除任务
-  ipcMain.handle('task:delete', async (_, id: string): Promise<void> => {
+  ipcMain.handle('task:delete', async (event, id: string): Promise<void> => {
     const db = getConnection()
     if (!db) throw new Error('Database not connected')
 
+    const taskResult = await db.select().from(tasks).where(eq(tasks.id, id)).limit(1)
+    const task = taskResult[0] as Task | undefined
+
     await db.delete(tasks).where(eq(tasks.id, id))
+
+    if (task) {
+      broadcastToRenderers('task:deleted', { id, assignmentId: task.assignmentId }, event.sender.id)
+    }
   })
 
   // 重新排序任务

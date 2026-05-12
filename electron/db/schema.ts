@@ -62,15 +62,18 @@ export const tasks = sqliteTable('tasks', {
     .default(sql`(unixepoch())`),
 })
 
-// 资源表（链接形式）
+// 资源表
 export const resources = sqliteTable('resources', {
   id: text('id').primaryKey(),
   taskId: text('task_id')
     .notNull()
     .references(() => tasks.id, { onDelete: 'cascade' }),
   name: text('name').notNull(),
-  url: text('url').notNull(),
-  type: text('type').default('link'), // link, image, video, etc.
+  url: text('url'),
+  filePath: text('file_path'),
+  fileSize: integer('file_size'),
+  mimeType: text('mime_type'),
+  type: text('type').default('link'),
   createdAt: integer('created_at')
     .notNull()
     .default(sql`(unixepoch())`),

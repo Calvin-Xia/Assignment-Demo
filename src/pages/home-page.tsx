@@ -1,6 +1,6 @@
 import { useState, useEffect } from 'react'
 import { useNavigate } from 'react-router-dom'
-import { FilePlus, FolderOpen, History, Trash2, User } from 'lucide-react'
+import { FilePlus, FolderOpen, History, Trash2, User, Users } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
 import { Input } from '@/components/ui/input'
@@ -117,6 +117,18 @@ export function HomePage() {
                 打开 Workspace
               </CardTitle>
               <CardDescription>打开已有的 .db 文件</CardDescription>
+            </CardHeader>
+          </Card>
+        </div>
+
+        <div className="grid grid-cols-1 gap-4">
+          <Card className="cursor-pointer hover:bg-accent/50 transition-colors" onClick={() => navigate('/members')}>
+            <CardHeader>
+              <CardTitle className="flex items-center gap-2">
+                <Users className="h-5 w-5" />
+                成员管理
+              </CardTitle>
+              <CardDescription>查看和管理协作成员</CardDescription>
             </CardHeader>
           </Card>
         </div>

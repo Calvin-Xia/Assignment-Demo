@@ -14,13 +14,14 @@ import { useTasks } from '@/hooks/use-tasks'
 import { useMember } from '@/hooks/use-member'
 import type { Assignment, Member } from '@/types/api'
 import { formatDate, generateAvatarColor, getInitials } from '@/lib/utils'
-import { TaskStatus } from '../../electron/db/schema'
+import { TaskStatus } from '@/types/api'
+import { TaskDetailDialog } from '@/components/task-detail-dialog'
 
 export function BoardPage() {
   const navigate = useNavigate()
   const { assignmentId } = useParams<{ assignmentId: string }>()
-  const { assignments, fetchAssignments, createAssignment, deleteAssignment } = useAssignments()
-  const { tasks, fetchTasks, createTask, updateTaskStatus, deleteTask } = useTasks()
+  const { assignments, createAssignment, deleteAssignment } = useAssignments()
+  const { tasks, createTask, updateTaskStatus, deleteTask } = useTasks(assignmentId)
   const { currentMember, getAllMembers } = useMember()
   
   const [members, setMembers] = useState<Member[]>([])
@@ -32,9 +33,9 @@ export function BoardPage() {
   const [newTaskTitle, setNewTaskTitle] = useState('')
   const [newTaskDesc, setNewTaskDesc] = useState('')
   const [newTaskAssignee, setNewTaskAssignee] = useState('')
+  const [selectedTaskId, setSelectedTaskId] = useState<string | null>(null)
 
   useEffect(() => {
-    fetchAssignments()
     getAllMembers().then(setMembers)
   }, [])
 
@@ -46,13 +47,6 @@ export function BoardPage() {
       }
     }
   }, [assignmentId, assignments])
-
-  // 当选中作业时加载任务
-  useEffect(() => {
-    if (selectedAssignment) {
-      fetchTasks(selectedAssignment.id)
-    }
-  }, [selectedAssignment])
 
   const handleCreateAssignment = async () => {
     if (!newAssignmentTitle.trim() || !currentMember) return
@@ -126,12 +120,12 @@ export function BoardPage() {
   const columns = [
     { id: 'todo', title: '待办', status: TaskStatus.TODO, color: 'bg-slate-500' },
     { id: 'in_progress', title: '进行中', status: TaskStatus.IN_PROGRESS, color: 'bg-blue-500' },
+    { id: 'review', title: '审核中', status: TaskStatus.REVIEW, color: 'bg-amber-500' },
     { id: 'done', title: '已完成', status: TaskStatus.DONE, color: 'bg-green-500' },
   ]
 
   return (
     <div className="min-h-screen bg-background">
-      {/* Header */}
       <header className="border-b bg-card px-6 py-4">
         <div className="flex items-center justify-between">
           <div className="flex items-center gap-4">
@@ -166,7 +160,6 @@ export function BoardPage() {
       </header>
 
       <div className="flex h-[calc(100vh-73px)]">
-        {/* Sidebar - Assignments List */}
         <aside className="w-80 border-r bg-card overflow-y-auto">
           <div className="p-4">
             <div className="flex items-center justify-between mb-4">
@@ -223,7 +216,6 @@ export function BoardPage() {
           </div>
         </aside>
 
-        {/* Main Content - Kanban Board */}
         <main className="flex-1 overflow-x-auto bg-muted/30">
           {selectedAssignment ? (
             <div className="flex gap-4 p-6 min-w-max">
@@ -251,18 +243,19 @@ export function BoardPage() {
                           className="cursor-move hover:shadow-md transition-shadow"
                           draggable
                           onDragStart={(e) => handleDragStart(e, task.id)}
+                          onClick={() => setSelectedTaskId(task.id)}
                         >
                           <CardContent className="p-4">
                             <div className="flex items-start justify-between mb-2">
                               <p className="font-medium">{task.title}</p>
                               <DropdownMenu>
                                 <DropdownMenuTrigger asChild>
-                                  <Button variant="ghost" size="icon" className="h-6 w-6">
+                                  <Button variant="ghost" size="icon" className="h-6 w-6" onClick={(e) => e.stopPropagation()}>
                                     <MoreHorizontal className="h-3 w-3" />
                                   </Button>
                                 </DropdownMenuTrigger>
                                 <DropdownMenuContent align="end">
-                                  <DropdownMenuItem onClick={() => handleDeleteTask(task.id)} className="text-destructive">
+                                  <DropdownMenuItem onClick={(e) => { e.stopPropagation(); handleDeleteTask(task.id) }} className="text-destructive">
                                     <Trash2 className="h-4 w-4 mr-2" />
                                     删除
                                   </DropdownMenuItem>
@@ -310,7 +303,6 @@ export function BoardPage() {
         </main>
       </div>
 
-      {/* Create Assignment Dialog */}
       <Dialog open={isCreateAssignmentOpen} onOpenChange={setIsCreateAssignmentOpen}>
         <DialogContent>
           <DialogHeader>
@@ -346,7 +338,6 @@ export function BoardPage() {
         </DialogContent>
       </Dialog>
 
-      {/* Create Task Dialog */}
       <Dialog open={isCreateTaskOpen} onOpenChange={setIsCreateTaskOpen}>
         <DialogContent>
           <DialogHeader>
@@ -396,6 +387,16 @@ export function BoardPage() {
           </DialogFooter>
         </DialogContent>
       </Dialog>
+
+      <TaskDetailDialog
+        taskId={selectedTaskId}
+        open={selectedTaskId !== null}
+        onOpenChange={(open) => {
+          if (!open) setSelectedTaskId(null)
+        }}
+        onTaskDeleted={() => {}}
+        onTaskUpdated={() => {}}
+      />
     </div>
   )
 }

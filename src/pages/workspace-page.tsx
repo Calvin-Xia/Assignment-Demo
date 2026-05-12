@@ -1,6 +1,7 @@
 import { useState, useEffect } from 'react'
 import { useNavigate } from 'react-router-dom'
-import { ArrowLeft, Plus, Users, Calendar, Archive, MoreHorizontal } from 'lucide-react'
+import { useQueryClient } from '@tanstack/react-query'
+import { ArrowLeft, Plus, Users, Calendar, Archive, MoreHorizontal, Pencil } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
 import { Input } from '@/components/ui/input'
@@ -8,7 +9,6 @@ import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, D
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu'
 import { Badge } from '@/components/ui/badge'
 import { useAssignments } from '@/hooks/use-assignments'
-import { useTasks } from '@/hooks/use-tasks'
 import { useMember } from '@/hooks/use-member'
 import { useWorkspace } from '@/hooks/use-workspace'
 import type { Assignment } from '@/types/api'
@@ -16,8 +16,8 @@ import { formatDate, calculateProgress } from '@/lib/utils'
 
 export function WorkspacePage() {
   const navigate = useNavigate()
-  const { assignments, fetchAssignments, createAssignment, archiveAssignment } = useAssignments()
-  const { fetchTasks } = useTasks()
+  const { assignments, createAssignment, archiveAssignment } = useAssignments()
+  const queryClient = useQueryClient()
   const { currentMember, getAllMembers } = useMember()
   const { currentWorkspace } = useWorkspace()
   
@@ -35,7 +35,6 @@ export function WorkspacePage() {
   }, [])
 
   const loadData = async () => {
-    await fetchAssignments()
     const allMembers = await getAllMembers()
     setMembers(allMembers.length)
   }
@@ -44,7 +43,10 @@ export function WorkspacePage() {
     const loadProgress = async () => {
       const withProgress = await Promise.all(
         assignments.map(async (assignment) => {
-          const tasks = await fetchTasks(assignment.id)
+          const tasks = await queryClient.fetchQuery({
+            queryKey: ['tasks', assignment.id],
+            queryFn: () => window.api.getTasksByAssignment(assignment.id),
+          })
           return {
             ...assignment,
             progress: calculateProgress(tasks),
@@ -189,6 +191,10 @@ export function WorkspacePage() {
                               </Button>
                             </DropdownMenuTrigger>
                             <DropdownMenuContent align="end">
+                              <DropdownMenuItem onClick={(e) => { e.stopPropagation(); navigate(`/assignment/${assignment.id}/edit`) }}>
+                                <Pencil className="h-4 w-4 mr-2" />
+                                编辑
+                              </DropdownMenuItem>
                               <DropdownMenuItem onClick={(e) => { e.stopPropagation(); handleArchive(assignment.id) }}>
                                 <Archive className="h-4 w-4 mr-2" />
                                 归档

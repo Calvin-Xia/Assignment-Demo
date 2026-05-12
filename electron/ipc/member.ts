@@ -3,6 +3,7 @@ import { eq, asc } from 'drizzle-orm'
 import { getConnection } from '../db'
 import { members, type NewMember, type Member } from '../db/schema'
 import { v4 as uuidv4 } from 'uuid'
+import { broadcastToRenderers } from './events'
 
 export function registerMemberHandlers(): void {
   // 获取或创建成员
@@ -56,7 +57,7 @@ export function registerMemberHandlers(): void {
   })
 
   // 更新成员信息
-  ipcMain.handle('member:update', async (_, id: string, data: Partial<Pick<Member, 'nickname' | 'avatar'>>): Promise<Member> => {
+  ipcMain.handle('member:update', async (event, id: string, data: Partial<Pick<Member, 'nickname' | 'avatar'>>): Promise<Member> => {
     const db = getConnection()
     if (!db) throw new Error('Database not connected')
 
@@ -68,6 +69,7 @@ export function registerMemberHandlers(): void {
     const updated = result[0]
 
     if (!updated) throw new Error('Member not found')
+    broadcastToRenderers('member:updated', updated as Member, event.sender.id)
     return updated as Member
   })
 }

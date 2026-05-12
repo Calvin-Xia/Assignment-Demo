@@ -7,6 +7,7 @@ import { registerWorkspaceHandlers } from './ipc/workspace'
 import { registerMemberHandlers } from './ipc/member'
 import { registerAssignmentHandlers } from './ipc/assignment'
 import { registerTaskHandlers } from './ipc/task'
+import { registerFileHandlers } from './ipc/files'
 
 // 初始化 electron-store
 const store = new Store<{
@@ -73,6 +74,7 @@ function registerIpcHandlers(): void {
   registerMemberHandlers()
   registerAssignmentHandlers()
   registerTaskHandlers()
+  registerFileHandlers()
 
   // 设备信息相关
   const { ipcMain } = require('electron')

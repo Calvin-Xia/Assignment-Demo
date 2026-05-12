@@ -1,39 +1,24 @@
-import { useState, useCallback } from 'react'
+import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import type { Assignment } from '../types/api'
 
 export function useAssignments() {
-  const [assignments, setAssignments] = useState<Assignment[]>([])
-  const [isLoading, setIsLoading] = useState(false)
+  const queryClient = useQueryClient()
 
-  // 获取所有作业
-  const fetchAssignments = useCallback(async (): Promise<Assignment[]> => {
-    setIsLoading(true)
-    try {
-      const data = await window.api.getAllAssignments()
-      setAssignments(data)
-      return data
-    } finally {
-      setIsLoading(false)
-    }
-  }, [])
+  const { data, isLoading } = useQuery<Assignment[]>({
+    queryKey: ['assignments'],
+    queryFn: () => window.api.getAllAssignments(),
+  })
 
-  // 获取单个作业
-  const getAssignmentById = useCallback(async (id: string): Promise<Assignment | null> => {
-    return await window.api.getAssignmentById(id)
-  }, [])
-
-  // 创建作业
-  const createAssignment = useCallback(async (data: {
-    title: string
-    description?: string
-    courseName?: string
-    deadline?: number
-    templateKey?: string
-    createdBy: string
-  }): Promise<Assignment> => {
-    setIsLoading(true)
-    try {
-      const newAssignment = await window.api.createAssignment({
+  const createMutation = useMutation({
+    mutationFn: (data: {
+      title: string
+      description?: string
+      courseName?: string
+      deadline?: number
+      templateKey?: string
+      createdBy: string
+    }): Promise<Assignment> =>
+      window.api.createAssignment({
         title: data.title,
         description: data.description ?? null,
         courseName: data.courseName ?? null,
@@ -41,61 +26,83 @@ export function useAssignments() {
         templateKey: data.templateKey ?? null,
         isArchived: false,
         createdBy: data.createdBy,
-      })
-      setAssignments(prev => [newAssignment, ...prev])
-      return newAssignment
-    } finally {
-      setIsLoading(false)
-    }
-  }, [])
+      }),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ['assignments'] })
+    },
+  })
 
-  // 更新作业
-  const updateAssignment = useCallback(async (id: string, data: {
-    title?: string
+  const updateMutation = useMutation({
+    mutationFn: ({
+      id,
+      data,
+    }: {
+      id: string
+      data: {
+        title?: string
+        description?: string | null
+        courseName?: string | null
+        deadline?: number | null
+        templateKey?: string | null
+        isArchived?: boolean
+      }
+    }): Promise<Assignment> => window.api.updateAssignment(id, data),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ['assignments'] })
+    },
+  })
+
+  const deleteMutation = useMutation({
+    mutationFn: (id: string): Promise<void> => window.api.deleteAssignment(id),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ['assignments'] })
+    },
+  })
+
+  const archiveMutation = useMutation({
+    mutationFn: (id: string): Promise<Assignment> => window.api.archiveAssignment(id),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ['assignments'] })
+    },
+  })
+
+  const createAssignment = (data: {
+    title: string
     description?: string
-    deadline?: number | null
-  }): Promise<Assignment> => {
-    setIsLoading(true)
-    try {
-      const updated = await window.api.updateAssignment(id, data)
-      setAssignments(prev => prev.map(a => a.id === id ? updated : a))
-      return updated
-    } finally {
-      setIsLoading(false)
-    }
-  }, [])
+    courseName?: string
+    deadline?: number
+    templateKey?: string
+    createdBy: string
+  }): Promise<Assignment> => createMutation.mutateAsync(data)
 
-  // 删除作业
-  const deleteAssignment = useCallback(async (id: string): Promise<void> => {
-    setIsLoading(true)
-    try {
-      await window.api.deleteAssignment(id)
-      setAssignments(prev => prev.filter(a => a.id !== id))
-    } finally {
-      setIsLoading(false)
+  const updateAssignment = (
+    id: string,
+    data: {
+      title?: string
+      description?: string | null
+      courseName?: string | null
+      deadline?: number | null
+      templateKey?: string | null
+      isArchived?: boolean
     }
-  }, [])
+  ): Promise<Assignment> => updateMutation.mutateAsync({ id, data })
 
-  // 归档作业
-  const archiveAssignment = useCallback(async (id: string): Promise<Assignment> => {
-    setIsLoading(true)
-    try {
-      const archived = await window.api.archiveAssignment(id)
-      setAssignments(prev => prev.map(a => a.id === id ? archived : a))
-      return archived
-    } finally {
-      setIsLoading(false)
-    }
-  }, [])
+  const deleteAssignment = (id: string): Promise<void> => deleteMutation.mutateAsync(id)
+
+  const archiveAssignment = (id: string): Promise<Assignment> =>
+    archiveMutation.mutateAsync(id)
 
   return {
-    assignments,
+    assignments: data ?? [],
     isLoading,
-    fetchAssignments,
-    getAssignmentById,
     createAssignment,
     updateAssignment,
     deleteAssignment,
     archiveAssignment,
+    getAssignmentById,
   }
+}
+
+async function getAssignmentById(id: string): Promise<Assignment | null> {
+  return await window.api.getAssignmentById(id)
 }

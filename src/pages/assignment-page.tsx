@@ -14,12 +14,13 @@ import { useTasks } from '@/hooks/use-tasks'
 import { useMember } from '@/hooks/use-member'
 import type { Assignment, Member } from '@/types/api'
 import { formatDate, generateAvatarColor, getInitials, calculateProgress } from '@/lib/utils'
+import { TaskDetailDialog } from '@/components/task-detail-dialog'
 
 export function AssignmentPage() {
   const navigate = useNavigate()
   const { assignmentId } = useParams<{ assignmentId: string }>()
   const { getAssignmentById } = useAssignments()
-  const { tasks, fetchTasks, createTask, moveTask, deleteTask } = useTasks()
+  const { tasks, createTask, moveTask, deleteTask } = useTasks(assignmentId)
   const { getAllMembers } = useMember()
   
   const [assignment, setAssignment] = useState<Assignment | null>(null)
@@ -29,17 +30,12 @@ export function AssignmentPage() {
   const [newTaskDesc, setNewTaskDesc] = useState('')
   const [newTaskAssignee, setNewTaskAssignee] = useState('')
   const [newTaskDueAt, setNewTaskDueAt] = useState('')
+  const [selectedTaskId, setSelectedTaskId] = useState<string | null>(null)
 
   useEffect(() => {
     loadAssignment()
     loadMembers()
   }, [assignmentId])
-
-  useEffect(() => {
-    if (assignment) {
-      fetchTasks(assignment.id)
-    }
-  }, [assignment])
 
   const loadAssignment = async () => {
     if (assignmentId) {
@@ -187,18 +183,22 @@ export function AssignmentPage() {
                 {getTasksByStatus(column.status).map((task) => {
                   const assignee = getMemberById(task.assigneeId)
                   return (
-                    <Card key={task.id} className="hover:shadow-md transition-shadow">
+                    <Card
+                      key={task.id}
+                      className="hover:shadow-md transition-shadow cursor-pointer"
+                      onClick={() => setSelectedTaskId(task.id)}
+                    >
                       <CardContent className="p-4">
                         <div className="flex items-start justify-between mb-2">
                           <p className="font-medium flex-1">{task.title}</p>
                           <DropdownMenu>
                             <DropdownMenuTrigger asChild>
-                              <Button variant="ghost" size="icon" className="h-6 w-6">
+                              <Button variant="ghost" size="icon" className="h-6 w-6" onClick={(e) => e.stopPropagation()}>
                                 <Trash2 className="h-3 w-3" />
                               </Button>
                             </DropdownMenuTrigger>
                             <DropdownMenuContent align="end">
-                              <DropdownMenuItem onClick={() => handleDeleteTask(task.id)} className="text-destructive">
+                              <DropdownMenuItem onClick={(e) => { e.stopPropagation(); handleDeleteTask(task.id) }} className="text-destructive">
                                 删除
                               </DropdownMenuItem>
                             </DropdownMenuContent>
@@ -235,7 +235,7 @@ export function AssignmentPage() {
                           <Button
                             variant="ghost"
                             size="sm"
-                            onClick={() => handleMoveTask(task.id, task.status, 'left')}
+                            onClick={(e) => { e.stopPropagation(); handleMoveTask(task.id, task.status, 'left') }}
                             disabled={task.status === 'todo'}
                             className="h-7 px-2"
                           >
@@ -244,7 +244,7 @@ export function AssignmentPage() {
                           <Button
                             variant="ghost"
                             size="sm"
-                            onClick={() => handleMoveTask(task.id, task.status, 'right')}
+                            onClick={(e) => { e.stopPropagation(); handleMoveTask(task.id, task.status, 'right') }}
                             disabled={task.status === 'done'}
                             className="h-7 px-2"
                           >
@@ -319,6 +319,16 @@ export function AssignmentPage() {
           </DialogFooter>
         </DialogContent>
       </Dialog>
+
+      <TaskDetailDialog
+        taskId={selectedTaskId}
+        open={selectedTaskId !== null}
+        onOpenChange={(open) => {
+          if (!open) setSelectedTaskId(null)
+        }}
+        onTaskDeleted={() => {}}
+        onTaskUpdated={() => {}}
+      />
     </div>
   )
 }

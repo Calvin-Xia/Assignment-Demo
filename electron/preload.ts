@@ -1,5 +1,7 @@
 import { contextBridge, ipcRenderer } from 'electron'
 import type { Member, Assignment, Task, Resource, Comment } from './db/schema'
+import type { FileSelectResult, FileUploadResult } from './ipc/files'
+import type { AppEvent } from './ipc/events'
 
 // API 类型定义
 export interface ElectronAPI {
@@ -50,6 +52,15 @@ export interface ElectronAPI {
   // Comment
   createComment: (data: Omit<Comment, 'id' | 'createdAt'>) => Promise<Comment>
   deleteComment: (id: string) => Promise<void>
+
+  // File
+  selectFile: () => Promise<FileSelectResult | null>
+  uploadFile: (taskId: string, sourcePath: string) => Promise<FileUploadResult>
+  deleteFile: (relativePath: string) => Promise<void>
+  getFileUrl: (relativePath: string) => Promise<string>
+
+  // Events
+  onEvent: (callback: (event: AppEvent) => void) => () => void
 }
 
 // 暴露 API 到 window
@@ -101,6 +112,21 @@ contextBridge.exposeInMainWorld('api', {
   // Comment
   createComment: (data: Omit<Comment, 'id' | 'createdAt'>) => ipcRenderer.invoke('comment:create', data),
   deleteComment: (id: string) => ipcRenderer.invoke('comment:delete', id),
+
+  // File
+  selectFile: () => ipcRenderer.invoke('dialog:selectFile'),
+  uploadFile: (taskId: string, sourcePath: string) => ipcRenderer.invoke('files:upload', taskId, sourcePath),
+  deleteFile: (relativePath: string) => ipcRenderer.invoke('files:delete', relativePath),
+  getFileUrl: (relativePath: string) => ipcRenderer.invoke('files:getUrl', relativePath),
+
+  // Events
+  onEvent: (callback: (event: AppEvent) => void) => {
+    const handler = (_event: Electron.IpcRendererEvent, data: AppEvent) => callback(data)
+    ipcRenderer.on('app:event', handler)
+    return () => {
+      ipcRenderer.removeListener('app:event', handler)
+    }
+  },
 } as ElectronAPI)
 
 // 类型声明，供 renderer 使用

@@ -53,3 +53,9 @@ out/
 *.tmp
 *.temp
 .cache/
+
+# Sisyphus work tracking
+.sisyphus/
+
+# Uploads (user data)
+uploads/

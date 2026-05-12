@@ -1,148 +1,151 @@
-import { useState, useCallback } from 'react'
+import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import type { Task, Resource, Comment } from '../types/api'
 
-export function useTasks() {
-  const [tasks, setTasks] = useState<Task[]>([])
-  const [isLoading, setIsLoading] = useState(false)
+export function useTasks(assignmentId?: string) {
+  const queryClient = useQueryClient()
 
-  // 获取作业下的所有任务
-  const fetchTasks = useCallback(async (assignmentId: string): Promise<Task[]> => {
-    setIsLoading(true)
-    try {
-      const data = await window.api.getTasksByAssignment(assignmentId)
-      setTasks(data)
-      return data
-    } finally {
-      setIsLoading(false)
-    }
-  }, [])
+  const { data, isLoading } = useQuery<Task[]>({
+    queryKey: ['tasks', assignmentId],
+    queryFn: () => {
+      if (!assignmentId) throw new Error('assignmentId is required')
+      return window.api.getTasksByAssignment(assignmentId)
+    },
+    enabled: !!assignmentId,
+  })
 
-  // 创建任务
-  const createTask = useCallback(async (data: {
-    assignmentId: string
-    title: string
-    description?: string
-    assigneeId?: string
-    dueAt?: number
-  }): Promise<Task> => {
-    setIsLoading(true)
-    try {
-      const newTask = await window.api.createTask({
+  const invalidateTasks = () => {
+    queryClient.invalidateQueries({ queryKey: ['tasks'] })
+  }
+
+  const createTaskMutation = useMutation({
+    mutationFn: (data: {
+      assignmentId: string
+      title: string
+      description?: string
+      assigneeId?: string
+      dueAt?: number
+    }): Promise<Task> =>
+      window.api.createTask({
         ...data,
         description: data.description ?? null,
         assigneeId: data.assigneeId ?? null,
         dueAt: data.dueAt ?? null,
         status: 'todo',
         order: 0,
-      })
-      setTasks(prev => [...prev, newTask])
-      return newTask
-    } finally {
-      setIsLoading(false)
-    }
-  }, [])
+      }),
+    onSuccess: invalidateTasks,
+  })
 
-  // 更新任务
-  const updateTask = useCallback(async (id: string, data: {
-    title?: string
-    description?: string
-    assigneeId?: string | null
-    dueAt?: number | null
-  }): Promise<Task> => {
-    setIsLoading(true)
-    try {
-      const updated = await window.api.updateTask(id, data)
-      setTasks(prev => prev.map(t => t.id === id ? updated : t))
-      return updated
-    } finally {
-      setIsLoading(false)
-    }
-  }, [])
+  const updateTaskMutation = useMutation({
+    mutationFn: (params: {
+      id: string
+      data: {
+        title?: string
+        description?: string
+        assigneeId?: string | null
+        dueAt?: number | null
+      }
+    }): Promise<Task> => window.api.updateTask(params.id, params.data),
+    onSuccess: invalidateTasks,
+  })
 
-  // 更新任务状态
-  const updateTaskStatus = useCallback(async (id: string, status: string): Promise<Task> => {
-    const updated = await window.api.updateTaskStatus(id, status)
-    setTasks(prev => prev.map(t => t.id === id ? updated : t))
-    return updated
-  }, [])
+  const updateTaskStatusMutation = useMutation({
+    mutationFn: (params: { id: string; status: string }): Promise<Task> =>
+      window.api.updateTaskStatus(params.id, params.status),
+    onSuccess: invalidateTasks,
+  })
 
-  // 移动任务到指定状态
-  const moveTask = useCallback(async (id: string, status: string): Promise<Task> => {
-    const updated = await window.api.moveTask(id, status)
-    setTasks(prev => prev.map(t => t.id === id ? updated : t))
-    return updated
-  }, [])
+  const moveTaskMutation = useMutation({
+    mutationFn: (params: { id: string; status: string }): Promise<Task> =>
+      window.api.moveTask(params.id, params.status),
+    onSuccess: invalidateTasks,
+  })
 
-  // 删除任务
-  const deleteTask = useCallback(async (id: string): Promise<void> => {
-    setIsLoading(true)
-    try {
-      await window.api.deleteTask(id)
-      setTasks(prev => prev.filter(t => t.id !== id))
-    } finally {
-      setIsLoading(false)
-    }
-  }, [])
+  const deleteTaskMutation = useMutation({
+    mutationFn: (id: string): Promise<void> => window.api.deleteTask(id),
+    onSuccess: invalidateTasks,
+  })
 
-  // 重新排序任务
-  const reorderTasks = useCallback(async (assignmentId: string, taskOrders: { id: string; order: number }[]): Promise<void> => {
-    await window.api.reorderTasks(assignmentId, taskOrders)
-    // 本地更新顺序
-    setTasks(prev => {
-      const orderMap = new Map(taskOrders.map(to => [to.id, to.order]))
-      return prev.map(t => ({
-        ...t,
-        order: orderMap.get(t.id) ?? t.order,
-      })).sort((a, b) => a.order - b.order)
-    })
-  }, [])
+  const reorderTasksMutation = useMutation({
+    mutationFn: (params: {
+      assignmentId: string
+      taskOrders: { id: string; order: number }[]
+    }): Promise<void> => window.api.reorderTasks(params.assignmentId, params.taskOrders),
+    onSuccess: invalidateTasks,
+  })
 
-  // 添加资源
-  const addResource = useCallback(async (taskId: string, name: string, url: string, type: string = 'link'): Promise<Resource> => {
-    const resource = await window.api.createResource({
-      taskId,
-      name,
-      url,
-      type,
-    })
-    return resource
-  }, [])
+  const addResourceMutation = useMutation({
+    mutationFn: (params: {
+      taskId: string
+      name: string
+      url: string
+      type: string
+    }): Promise<Resource> =>
+      window.api.createResource({
+        taskId: params.taskId,
+        name: params.name,
+        url: params.url,
+        filePath: null,
+        fileSize: null,
+        mimeType: null,
+        type: params.type,
+      }),
+    onSuccess: invalidateTasks,
+  })
 
-  // 删除资源
-  const removeResource = useCallback(async (resourceId: string): Promise<void> => {
-    await window.api.deleteResource(resourceId)
-  }, [])
+  const removeResourceMutation = useMutation({
+    mutationFn: (resourceId: string): Promise<void> =>
+      window.api.deleteResource(resourceId),
+    onSuccess: invalidateTasks,
+  })
 
-  // 添加评论
-  const addComment = useCallback(async (taskId: string, memberId: string, content: string): Promise<Comment> => {
-    const comment = await window.api.createComment({
-      taskId,
-      memberId,
-      content,
-    })
-    return comment
-  }, [])
+  const addCommentMutation = useMutation({
+    mutationFn: (params: {
+      taskId: string
+      memberId: string
+      content: string
+    }): Promise<Comment> =>
+      window.api.createComment({
+        taskId: params.taskId,
+        memberId: params.memberId,
+        content: params.content,
+      }),
+    onSuccess: invalidateTasks,
+  })
 
-  // 删除评论
-  const removeComment = useCallback(async (commentId: string): Promise<void> => {
-    await window.api.deleteComment(commentId)
-  }, [])
+  const removeCommentMutation = useMutation({
+    mutationFn: (commentId: string): Promise<void> =>
+      window.api.deleteComment(commentId),
+    onSuccess: invalidateTasks,
+  })
 
   return {
-    tasks,
+    tasks: data ?? [],
     isLoading,
-    fetchTasks,
-    createTask,
-    updateTask,
-    updateTaskStatus,
-    moveTask,
-    deleteTask,
-    reorderTasks,
-    addResource,
-    removeResource,
-    addComment,
-    removeComment,
+    createTask: createTaskMutation.mutateAsync,
+    updateTask: (
+      id: string,
+      data: {
+        title?: string
+        description?: string
+        assigneeId?: string | null
+        dueAt?: number | null
+      }
+    ) => updateTaskMutation.mutateAsync({ id, data }),
+    updateTaskStatus: (id: string, status: string) =>
+      updateTaskStatusMutation.mutateAsync({ id, status }),
+    moveTask: (id: string, status: string) =>
+      moveTaskMutation.mutateAsync({ id, status }),
+    deleteTask: deleteTaskMutation.mutateAsync,
+    reorderTasks: (
+      assignmentId: string,
+      taskOrders: { id: string; order: number }[]
+    ) => reorderTasksMutation.mutateAsync({ assignmentId, taskOrders }),
+    addResource: (taskId: string, name: string, url: string, type: string = 'link') =>
+      addResourceMutation.mutateAsync({ taskId, name, url, type }),
+    removeResource: removeResourceMutation.mutateAsync,
+    addComment: (taskId: string, memberId: string, content: string) =>
+      addCommentMutation.mutateAsync({ taskId, memberId, content }),
+    removeComment: removeCommentMutation.mutateAsync,
   }
 }
-
-

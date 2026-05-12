@@ -1,6 +1,39 @@
 // Electron API 类型声明
 import type { Member, Assignment, Task, Resource, Comment } from './api'
 
+export interface FileSelectResult {
+  filePath: string
+  fileName: string
+  fileSize: number
+  mimeType: string
+}
+
+export interface FileUploadResult {
+  relativePath: string
+  fileName: string
+  fileSize: number
+  mimeType: string
+}
+
+export interface AppEventMap {
+  'task:created': Task
+  'task:updated': Task
+  'task:deleted': { id: string; assignmentId: string }
+  'assignment:created': Assignment
+  'assignment:updated': Assignment
+  'assignment:deleted': { id: string }
+  'member:updated': Member
+}
+
+export type AppEventType = keyof AppEventMap
+
+export interface AppEvent<T extends AppEventType = AppEventType> {
+  type: T
+  payload: AppEventMap[T]
+  senderId: number
+  timestamp: number
+}
+
 export interface ElectronAPI {
   // App 信息
   getDeviceId: () => Promise<string>
@@ -49,6 +82,15 @@ export interface ElectronAPI {
   // Comment
   createComment: (data: Omit<Comment, 'id' | 'createdAt'>) => Promise<Comment>
   deleteComment: (id: string) => Promise<void>
+
+  // File
+  selectFile: () => Promise<FileSelectResult | null>
+  uploadFile: (taskId: string, sourcePath: string) => Promise<FileUploadResult>
+  deleteFile: (relativePath: string) => Promise<void>
+  getFileUrl: (relativePath: string) => Promise<string>
+
+  // Events
+  onEvent: (callback: (event: AppEvent) => void) => () => void
 }
 
 declare global {

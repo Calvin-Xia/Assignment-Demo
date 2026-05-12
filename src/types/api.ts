@@ -1,5 +1,14 @@
 // 本地类型定义 - 不依赖 electron 目录
 
+export const TaskStatus = {
+  TODO: 'todo',
+  IN_PROGRESS: 'in_progress',
+  REVIEW: 'review',
+  DONE: 'done',
+} as const
+
+export type TaskStatusType = typeof TaskStatus[keyof typeof TaskStatus]
+
 export interface Member {
   id: string
   deviceId: string
@@ -38,7 +47,10 @@ export interface Resource {
   id: string
   taskId: string
   name: string
-  url: string
+  url: string | null
+  filePath: string | null
+  fileSize: number | null
+  mimeType: string | null
   type: string
   createdAt: number
 }
