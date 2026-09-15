@@ -1,333 +1,329 @@
-import { useState, useEffect } from 'react'
+import { useState } from 'react'
 import { useNavigate, useParams } from 'react-router-dom'
-import { ArrowLeft, Plus, ChevronLeft, ChevronRight, Calendar, Trash2, CheckCircle2 } from 'lucide-react'
+import { ArrowLeft, Calendar, LayoutDashboard, ListChecks, Plus, Trash2 } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent } from '@/components/ui/card'
+import { Badge } from '@/components/ui/badge'
 import { Input } from '@/components/ui/input'
 import { Textarea } from '@/components/ui/textarea'
-import { Badge } from '@/components/ui/badge'
-import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
-import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu'
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
-import { useAssignments } from '@/hooks/use-assignments'
-import { useTasks } from '@/hooks/use-tasks'
-import { useMember } from '@/hooks/use-member'
-import type { Assignment, Member } from '@/types/api'
-import { formatDate, generateAvatarColor, getInitials, calculateProgress } from '@/lib/utils'
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from '@/components/ui/dialog'
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from '@/components/ui/select'
 import { TaskDetailDialog } from '@/components/task-detail-dialog'
+import { useAssignment } from '@/hooks/use-assignments'
+import { useCreateTask, useDeleteTask, useTasks } from '@/hooks/use-tasks'
+import { useWorkspaceMembers } from '@/hooks/use-workspaces'
+import { ApiError } from '@/lib/api-client'
+import { formatDate, generateAvatarColor, getInitials } from '@/lib/utils'
+import { TaskStatus, TASK_STATUS_VALUES, type Task, type TaskStatusType } from '@/types/api'
+
+const STATUS_META: Record<TaskStatusType, { label: string; color: string }> = {
+  [TaskStatus.TODO]: { label: '待办', color: 'bg-slate-500' },
+  [TaskStatus.IN_PROGRESS]: { label: '进行中', color: 'bg-blue-500' },
+  [TaskStatus.REVIEW]: { label: '审核中', color: 'bg-amber-500' },
+  [TaskStatus.DONE]: { label: '已完成', color: 'bg-green-500' },
+}
 
 export function AssignmentPage() {
   const navigate = useNavigate()
-  const { assignmentId } = useParams<{ assignmentId: string }>()
-  const { getAssignmentById } = useAssignments()
-  const { tasks, createTask, moveTask, deleteTask } = useTasks(assignmentId)
-  const { getAllMembers } = useMember()
-  
-  const [assignment, setAssignment] = useState<Assignment | null>(null)
-  const [members, setMembers] = useState<Member[]>([])
-  const [isCreateTaskOpen, setIsCreateTaskOpen] = useState(false)
-  const [newTaskTitle, setNewTaskTitle] = useState('')
-  const [newTaskDesc, setNewTaskDesc] = useState('')
-  const [newTaskAssignee, setNewTaskAssignee] = useState('')
-  const [newTaskDueAt, setNewTaskDueAt] = useState('')
+  const { workspaceId, assignmentId } = useParams<{
+    workspaceId: string
+    assignmentId: string
+  }>()
+
+  const { data: assignment } = useAssignment(assignmentId)
+  const { data: tasks, isLoading } = useTasks(assignmentId)
+  const { data: members } = useWorkspaceMembers(workspaceId)
+  const createTask = useCreateTask(assignmentId ?? '')
+  const deleteTask = useDeleteTask(assignmentId)
+
   const [selectedTaskId, setSelectedTaskId] = useState<string | null>(null)
+  const [isCreateOpen, setIsCreateOpen] = useState(false)
+  const [statusFilter, setStatusFilter] = useState<TaskStatusType | 'all'>('all')
+  const [form, setForm] = useState({ title: '', description: '', assigneeId: '', dueAt: '' })
 
-  useEffect(() => {
-    loadAssignment()
-    loadMembers()
-  }, [assignmentId])
-
-  const loadAssignment = async () => {
-    if (assignmentId) {
-      const data = await getAssignmentById(assignmentId)
-      setAssignment(data)
-    }
-  }
-
-  const loadMembers = async () => {
-    const allMembers = await getAllMembers()
-    setMembers(allMembers)
-  }
-
-  const handleCreateTask = async () => {
-    if (!newTaskTitle.trim() || !assignment) return
-    
-    await createTask({
-      assignmentId: assignment.id,
-      title: newTaskTitle.trim(),
-      description: newTaskDesc.trim() || undefined,
-      assigneeId: newTaskAssignee || undefined,
-      dueAt: newTaskDueAt ? parseDate(newTaskDueAt) : undefined,
+  const visibleTasks = (tasks ?? [])
+    .filter((task) => statusFilter === 'all' || task.status === statusFilter)
+    .sort((a, b) => {
+      // 先按状态列顺序，再按列内手工排序
+      const statusDelta =
+        TASK_STATUS_VALUES.indexOf(a.status) - TASK_STATUS_VALUES.indexOf(b.status)
+      return statusDelta !== 0 ? statusDelta : a.order - b.order
     })
-    
-    setNewTaskTitle('')
-    setNewTaskDesc('')
-    setNewTaskAssignee('')
-    setNewTaskDueAt('')
-    setIsCreateTaskOpen(false)
+
+  const resetForm = () => {
+    setForm({ title: '', description: '', assigneeId: '', dueAt: '' })
+    createTask.reset()
   }
 
-  const handleDeleteTask = async (id: string) => {
-    if (confirm('确定要删除这个任务吗？')) {
-      await deleteTask(id)
-    }
+  const handleCreate = async () => {
+    if (!form.title.trim() || !assignmentId) return
+
+    await createTask.mutateAsync({
+      title: form.title.trim(),
+      description: form.description.trim() || null,
+      assigneeId: form.assigneeId || null,
+      dueAt: form.dueAt ? Math.floor(Date.parse(form.dueAt) / 1000) : null,
+    })
+
+    setIsCreateOpen(false)
+    resetForm()
   }
 
-  const handleMoveTask = async (taskId: string, currentStatus: string, direction: 'left' | 'right') => {
-    const statusOrder = ['todo', 'in_progress', 'review', 'done']
-    const currentIndex = statusOrder.indexOf(currentStatus)
-    
-    if (direction === 'left' && currentIndex > 0) {
-      const newStatus = statusOrder[currentIndex - 1]
-      await moveTask(taskId, newStatus)
-    } else if (direction === 'right' && currentIndex < statusOrder.length - 1) {
-      const newStatus = statusOrder[currentIndex + 1]
-      await moveTask(taskId, newStatus)
-    }
+  const handleDelete = async (task: Task) => {
+    if (!confirm(`确定要删除任务「${task.title}」吗？`)) return
+    await deleteTask.mutateAsync(task.id)
   }
 
-  const parseDate = (dateStr: string): number => {
-    const date = new Date(dateStr)
-    return Math.floor(date.getTime() / 1000)
-  }
-
-  const getTasksByStatus = (status: string) => {
-    return tasks.filter(t => t.status === status).sort((a, b) => a.order - b.order)
-  }
-
-  const getMemberById = (id: string | null | undefined) => {
-    return members.find(m => m.id === id)
-  }
-
-  const columns = [
-    { id: 'todo', title: '待办', status: 'todo', color: 'bg-slate-500' },
-    { id: 'doing', title: '进行中', status: 'in_progress', color: 'bg-blue-500' },
-    { id: 'review', title: '审核中', status: 'review', color: 'bg-amber-500' },
-    { id: 'done', title: '已完成', status: 'done', color: 'bg-green-500' },
-  ]
-
-  const progress = calculateProgress(tasks)
-  const doneCount = tasks.filter(t => t.status === 'done').length
-
-  if (!assignment) {
-    return (
-      <div className="flex items-center justify-center h-screen bg-background">
-        <div className="animate-spin rounded-full h-8 w-8 border-b-2 border-primary"></div>
-      </div>
-    )
-  }
+  const counts = (tasks ?? []).reduce<Record<string, number>>((acc, task) => {
+    acc[task.status] = (acc[task.status] ?? 0) + 1
+    return acc
+  }, {})
 
   return (
-    <div className="min-h-screen bg-background">
-      <header className="border-b bg-card px-6 py-4">
-        <div className="flex items-center justify-between">
-          <div className="flex items-center gap-4">
-            <Button variant="ghost" size="icon" onClick={() => navigate('/workspace')}>
-              <ArrowLeft className="h-5 w-5" />
-            </Button>
-            <div>
-              <h1 className="text-xl font-semibold">{assignment.title}</h1>
-              <div className="flex items-center gap-4 text-sm text-muted-foreground mt-1">
-                {assignment.courseName && (
-                  <span className="px-2 py-0.5 bg-primary/10 rounded text-primary">
-                    {assignment.courseName}
-                  </span>
-                )}
-                {assignment.deadline && (
-                  <div className="flex items-center gap-1">
-                    <Calendar className="h-3 w-3" />
-                    <span>截止: {formatDate(assignment.deadline)}</span>
-                  </div>
-                )}
-                <div className="flex items-center gap-1">
-                  <CheckCircle2 className="h-3 w-3" />
-                  <span>{doneCount}/{tasks.length} 已完成</span>
-                </div>
-              </div>
-            </div>
-          </div>
-          
-          <Button onClick={() => setIsCreateTaskOpen(true)}>
-            <Plus className="h-4 w-4 mr-2" />
-            新建任务
+    <div className="space-y-6">
+      <div className="flex flex-wrap items-start justify-between gap-4">
+        <div className="flex items-start gap-3">
+          <Button
+            variant="ghost"
+            size="icon"
+            aria-label="返回工作空间"
+            onClick={() => navigate(`/workspace/${workspaceId}`)}
+          >
+            <ArrowLeft className="h-5 w-5" />
           </Button>
-        </div>
-        
-        <div className="mt-4">
-          <div className="flex items-center justify-between text-sm mb-2">
-            <span className="text-muted-foreground">进度</span>
-            <span className="font-medium">{progress}%</span>
-          </div>
-          <div className="h-2 bg-muted rounded-full overflow-hidden">
-            <div
-              className="h-full bg-primary transition-all"
-              style={{ width: `${progress}%` }}
-            />
-          </div>
-        </div>
-      </header>
 
-      <main className="flex-1 overflow-x-auto bg-muted/30 p-6">
-        <div className="flex gap-4 min-w-max">
-          {columns.map((column) => (
-            <div key={column.id} className="w-80 flex-shrink-0">
-              <div className="flex items-center gap-2 mb-3">
-                <div className={`w-3 h-3 rounded-full ${column.color}`} />
-                <h3 className="font-semibold">{column.title}</h3>
-                <Badge variant="secondary">
-                  {getTasksByStatus(column.status).length}
-                </Badge>
-              </div>
-              
-              <div className="space-y-3">
-                {getTasksByStatus(column.status).map((task) => {
-                  const assignee = getMemberById(task.assigneeId)
-                  return (
-                    <Card
-                      key={task.id}
-                      className="hover:shadow-md transition-shadow cursor-pointer"
-                      onClick={() => setSelectedTaskId(task.id)}
-                    >
-                      <CardContent className="p-4">
-                        <div className="flex items-start justify-between mb-2">
-                          <p className="font-medium flex-1">{task.title}</p>
-                          <DropdownMenu>
-                            <DropdownMenuTrigger asChild>
-                              <Button variant="ghost" size="icon" className="h-6 w-6" onClick={(e) => e.stopPropagation()}>
-                                <Trash2 className="h-3 w-3" />
-                              </Button>
-                            </DropdownMenuTrigger>
-                            <DropdownMenuContent align="end">
-                              <DropdownMenuItem onClick={(e) => { e.stopPropagation(); handleDeleteTask(task.id) }} className="text-destructive">
-                                删除
-                              </DropdownMenuItem>
-                            </DropdownMenuContent>
-                          </DropdownMenu>
-                        </div>
-                        
-                        {task.description && (
-                          <p className="text-sm text-muted-foreground mb-3 line-clamp-2">
-                            {task.description}
-                          </p>
-                        )}
-                        
-                        <div className="flex items-center justify-between mb-3">
-                          {assignee ? (
-                            <div className="flex items-center gap-2">
-                              <div className={`w-6 h-6 rounded-full ${generateAvatarColor(assignee.nickname)} flex items-center justify-center text-white text-xs`}>
-                                {getInitials(assignee.nickname)}
-                              </div>
-                              <span className="text-xs text-muted-foreground">{assignee.nickname}</span>
-                            </div>
-                          ) : (
-                            <span className="text-xs text-muted-foreground">未分配</span>
-                          )}
-                          
-                          {task.dueAt && (
-                            <div className="flex items-center gap-1 text-xs text-muted-foreground">
-                              <Calendar className="h-3 w-3" />
-                              <span>{formatDate(task.dueAt)}</span>
-                            </div>
-                          )}
-                        </div>
-                        
-                        <div className="flex items-center justify-between">
-                          <Button
-                            variant="ghost"
-                            size="sm"
-                            onClick={(e) => { e.stopPropagation(); handleMoveTask(task.id, task.status, 'left') }}
-                            disabled={task.status === 'todo'}
-                            className="h-7 px-2"
-                          >
-                            <ChevronLeft className="h-4 w-4" />
-                          </Button>
-                          <Button
-                            variant="ghost"
-                            size="sm"
-                            onClick={(e) => { e.stopPropagation(); handleMoveTask(task.id, task.status, 'right') }}
-                            disabled={task.status === 'done'}
-                            className="h-7 px-2"
-                          >
-                            <ChevronRight className="h-4 w-4" />
-                          </Button>
-                        </div>
-                      </CardContent>
-                    </Card>
-                  )
-                })}
-              </div>
+          <div>
+            <h1 className="text-2xl font-bold tracking-tight">
+              {assignment?.title ?? '任务列表'}
+            </h1>
+            <div className="mt-1 flex flex-wrap items-center gap-3 text-sm text-muted-foreground">
+              {assignment?.courseName && <span>{assignment.courseName}</span>}
+              {assignment?.deadline && (
+                <span className="flex items-center gap-1">
+                  <Calendar className="h-3 w-3" />
+                  截止 {formatDate(assignment.deadline)}
+                </span>
+              )}
+              <button
+                type="button"
+                className="flex items-center gap-1 hover:text-foreground"
+                onClick={() => navigate(`/workspace/${workspaceId}/board/${assignmentId}`)}
+              >
+                <LayoutDashboard className="h-3 w-3" />
+                看板视图
+              </button>
             </div>
-          ))}
+          </div>
         </div>
-      </main>
 
-      <Dialog open={isCreateTaskOpen} onOpenChange={setIsCreateTaskOpen}>
+        <Button onClick={() => setIsCreateOpen(true)}>
+          <Plus className="mr-2 h-4 w-4" />
+          新建任务
+        </Button>
+      </div>
+
+      <div className="flex flex-wrap gap-2">
+        <Button
+          variant={statusFilter === 'all' ? 'default' : 'outline'}
+          size="sm"
+          onClick={() => setStatusFilter('all')}
+        >
+          全部 ({tasks?.length ?? 0})
+        </Button>
+        {TASK_STATUS_VALUES.map((status) => (
+          <Button
+            key={status}
+            variant={statusFilter === status ? 'default' : 'outline'}
+            size="sm"
+            onClick={() => setStatusFilter(status)}
+          >
+            {STATUS_META[status].label} ({counts[status] ?? 0})
+          </Button>
+        ))}
+      </div>
+
+      {isLoading ? (
+        <div className="flex justify-center py-20">
+          <div className="h-8 w-8 animate-spin rounded-full border-4 border-primary border-t-transparent" />
+        </div>
+      ) : visibleTasks.length === 0 ? (
+        <Card>
+          <CardContent className="flex flex-col items-center gap-3 py-16 text-center">
+            <ListChecks className="h-8 w-8 text-muted-foreground" />
+            <p className="text-muted-foreground">
+              {statusFilter === 'all' ? '还没有任务' : '该状态下没有任务'}
+            </p>
+            <Button variant="outline" onClick={() => setIsCreateOpen(true)}>
+              新建任务
+            </Button>
+          </CardContent>
+        </Card>
+      ) : (
+        <div className="space-y-2">
+          {visibleTasks.map((task) => {
+            const meta = STATUS_META[task.status]
+
+            return (
+              <Card
+                key={task.id}
+                className="cursor-pointer transition-colors hover:bg-accent/40"
+                onClick={() => setSelectedTaskId(task.id)}
+              >
+                <CardContent className="flex flex-wrap items-center gap-4 p-4">
+                  <Badge variant="secondary" className="shrink-0 gap-1.5">
+                    <span className={`h-2 w-2 rounded-full ${meta.color}`} />
+                    {meta.label}
+                  </Badge>
+
+                  <div className="min-w-[12rem] flex-1">
+                    <p className="font-medium">{task.title}</p>
+                    {task.description && (
+                      <p className="line-clamp-1 text-sm text-muted-foreground">
+                        {task.description}
+                      </p>
+                    )}
+                  </div>
+
+                  <div className="flex shrink-0 items-center gap-2 text-sm">
+                    {task.assignee ? (
+                      <>
+                        <span
+                          className={`flex h-6 w-6 items-center justify-center rounded-full text-xs text-white ${generateAvatarColor(
+                            task.assignee.nickname,
+                          )}`}
+                        >
+                          {getInitials(task.assignee.nickname)}
+                        </span>
+                        <span className="text-muted-foreground">{task.assignee.nickname}</span>
+                      </>
+                    ) : (
+                      <span className="text-muted-foreground">未分配</span>
+                    )}
+                  </div>
+
+                  <div className="w-28 shrink-0 text-sm text-muted-foreground">
+                    {task.dueAt ? formatDate(task.dueAt) : '-'}
+                  </div>
+
+                  <Button
+                    variant="ghost"
+                    size="icon"
+                    className="h-8 w-8 shrink-0 text-muted-foreground hover:text-destructive"
+                    aria-label="删除任务"
+                    onClick={(event) => {
+                      event.stopPropagation()
+                      handleDelete(task)
+                    }}
+                  >
+                    <Trash2 className="h-4 w-4" />
+                  </Button>
+                </CardContent>
+              </Card>
+            )
+          })}
+        </div>
+      )}
+
+      <Dialog
+        open={isCreateOpen}
+        onOpenChange={(open) => {
+          setIsCreateOpen(open)
+          if (!open) resetForm()
+        }}
+      >
         <DialogContent>
           <DialogHeader>
             <DialogTitle>新建任务</DialogTitle>
-            <DialogDescription>为当前作业添加一个新任务</DialogDescription>
+            <DialogDescription>为当前作业添加一个任务。</DialogDescription>
           </DialogHeader>
-          <div className="space-y-4 py-4">
+
+          <div className="space-y-4 py-2">
             <div>
-              <label className="text-sm font-medium mb-2 block">标题</label>
+              <label className="mb-2 block text-sm font-medium">标题</label>
               <Input
-                placeholder="输入任务标题"
-                value={newTaskTitle}
-                onChange={(e) => setNewTaskTitle(e.target.value)}
+                placeholder="例如：编写设计文档"
+                value={form.title}
+                maxLength={200}
+                onChange={(e) => setForm({ ...form, title: e.target.value })}
               />
             </div>
             <div>
-              <label className="text-sm font-medium mb-2 block">描述</label>
+              <label className="mb-2 block text-sm font-medium">描述</label>
               <Textarea
-                placeholder="输入任务描述（可选）"
-                value={newTaskDesc}
-                onChange={(e) => setNewTaskDesc(e.target.value)}
+                rows={3}
+                placeholder="可选"
+                value={form.description}
+                onChange={(e) => setForm({ ...form, description: e.target.value })}
               />
             </div>
-            <div>
-              <label className="text-sm font-medium mb-2 block">分配给</label>
-              <Select value={newTaskAssignee} onValueChange={setNewTaskAssignee}>
-                <SelectTrigger>
-                  <SelectValue placeholder="选择成员（可选）" />
-                </SelectTrigger>
-                <SelectContent>
-                  {members.map((member) => (
-                    <SelectItem key={member.id} value={member.id}>
-                      {member.nickname}
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
+            <div className="grid gap-4 sm:grid-cols-2">
+              <div>
+                <label className="mb-2 block text-sm font-medium">分配给</label>
+                <Select
+                  value={form.assigneeId || '__none__'}
+                  onValueChange={(value) =>
+                    setForm({ ...form, assigneeId: value === '__none__' ? '' : value })
+                  }
+                >
+                  <SelectTrigger>
+                    <SelectValue placeholder="未分配" />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="__none__">未分配</SelectItem>
+                    {(members ?? []).map((member) => (
+                      <SelectItem key={member.userId} value={member.userId}>
+                        {member.nickname}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              </div>
+              <div>
+                <label className="mb-2 block text-sm font-medium">截止日期</label>
+                <Input
+                  type="date"
+                  value={form.dueAt}
+                  onChange={(e) => setForm({ ...form, dueAt: e.target.value })}
+                />
+              </div>
             </div>
-            <div>
-              <label className="text-sm font-medium mb-2 block">截止日期</label>
-              <Input
-                type="date"
-                value={newTaskDueAt}
-                onChange={(e) => setNewTaskDueAt(e.target.value)}
-              />
-              <p className="text-xs text-muted-foreground mt-1">格式: YYYY-MM-DD（可选）</p>
-            </div>
+
+            {createTask.error && (
+              <p className="text-sm text-destructive">{(createTask.error as ApiError).message}</p>
+            )}
           </div>
+
           <DialogFooter>
-            <Button variant="outline" onClick={() => setIsCreateTaskOpen(false)}>
+            <Button variant="outline" onClick={() => setIsCreateOpen(false)}>
               取消
             </Button>
-            <Button onClick={handleCreateTask} disabled={!newTaskTitle.trim()}>
-              创建
+            <Button onClick={handleCreate} disabled={!form.title.trim() || createTask.isPending}>
+              {createTask.isPending ? '创建中...' : '创建'}
             </Button>
           </DialogFooter>
         </DialogContent>
       </Dialog>
 
       <TaskDetailDialog
-        taskId={selectedTaskId}
+        task={(tasks ?? []).find((task) => task.id === selectedTaskId) ?? null}
+        workspaceId={workspaceId}
         open={selectedTaskId !== null}
         onOpenChange={(open) => {
           if (!open) setSelectedTaskId(null)
         }}
-        onTaskDeleted={() => {}}
-        onTaskUpdated={() => {}}
       />
     </div>
   )

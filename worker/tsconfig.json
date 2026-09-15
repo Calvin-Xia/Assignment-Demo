@@ -1,0 +1,19 @@
+{
+  "compilerOptions": {
+    "target": "ES2022",
+    "module": "ES2022",
+    "moduleResolution": "bundler",
+    "strict": true,
+    "skipLibCheck": true,
+    "lib": ["ES2022"],
+    /* Types come from the wrangler-generated worker-configuration.d.ts globals
+       plus the vitest-pool-workers helpers; @cloudflare/workers-types is
+       superseded by `npm run types`. */
+    "types": ["@cloudflare/vitest-pool-workers", "@cloudflare/vitest-pool-workers/types"],
+    "outDir": "./dist",
+    "rootDir": ".",
+    "noEmit": true
+  },
+  "include": ["src/**/*.ts", "test/**/*.ts", "worker-configuration.d.ts", "vitest.config.ts"],
+  "exclude": ["node_modules", "dist"]
+}

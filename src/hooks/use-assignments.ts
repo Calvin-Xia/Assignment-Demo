@@ -1,108 +1,62 @@
-import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
-import type { Assignment } from '../types/api'
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { api, type CreateAssignmentInput, type UpdateAssignmentInput } from '../lib/api-client'
+import { queryKeys } from '../lib/query-keys'
 
-export function useAssignments() {
-  const queryClient = useQueryClient()
-
-  const { data, isLoading } = useQuery<Assignment[]>({
-    queryKey: ['assignments'],
-    queryFn: () => window.api.getAllAssignments(),
+export function useAssignments(workspaceId: string | undefined, archived?: boolean) {
+  return useQuery({
+    queryKey: queryKeys.assignments(workspaceId ?? '', archived),
+    queryFn: async () => (await api.assignments.list(workspaceId!, archived)).assignments,
+    enabled: !!workspaceId,
   })
-
-  const createMutation = useMutation({
-    mutationFn: (data: {
-      title: string
-      description?: string
-      courseName?: string
-      deadline?: number
-      templateKey?: string
-      createdBy: string
-    }): Promise<Assignment> =>
-      window.api.createAssignment({
-        title: data.title,
-        description: data.description ?? null,
-        courseName: data.courseName ?? null,
-        deadline: data.deadline ?? null,
-        templateKey: data.templateKey ?? null,
-        isArchived: false,
-        createdBy: data.createdBy,
-      }),
-    onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ['assignments'] })
-    },
-  })
-
-  const updateMutation = useMutation({
-    mutationFn: ({
-      id,
-      data,
-    }: {
-      id: string
-      data: {
-        title?: string
-        description?: string | null
-        courseName?: string | null
-        deadline?: number | null
-        templateKey?: string | null
-        isArchived?: boolean
-      }
-    }): Promise<Assignment> => window.api.updateAssignment(id, data),
-    onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ['assignments'] })
-    },
-  })
-
-  const deleteMutation = useMutation({
-    mutationFn: (id: string): Promise<void> => window.api.deleteAssignment(id),
-    onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ['assignments'] })
-    },
-  })
-
-  const archiveMutation = useMutation({
-    mutationFn: (id: string): Promise<Assignment> => window.api.archiveAssignment(id),
-    onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ['assignments'] })
-    },
-  })
-
-  const createAssignment = (data: {
-    title: string
-    description?: string
-    courseName?: string
-    deadline?: number
-    templateKey?: string
-    createdBy: string
-  }): Promise<Assignment> => createMutation.mutateAsync(data)
-
-  const updateAssignment = (
-    id: string,
-    data: {
-      title?: string
-      description?: string | null
-      courseName?: string | null
-      deadline?: number | null
-      templateKey?: string | null
-      isArchived?: boolean
-    }
-  ): Promise<Assignment> => updateMutation.mutateAsync({ id, data })
-
-  const deleteAssignment = (id: string): Promise<void> => deleteMutation.mutateAsync(id)
-
-  const archiveAssignment = (id: string): Promise<Assignment> =>
-    archiveMutation.mutateAsync(id)
-
-  return {
-    assignments: data ?? [],
-    isLoading,
-    createAssignment,
-    updateAssignment,
-    deleteAssignment,
-    archiveAssignment,
-    getAssignmentById,
-  }
 }
 
-async function getAssignmentById(id: string): Promise<Assignment | null> {
-  return await window.api.getAssignmentById(id)
+export function useAssignment(assignmentId: string | undefined) {
+  return useQuery({
+    queryKey: queryKeys.assignment(assignmentId ?? ''),
+    queryFn: () => api.assignments.get(assignmentId!),
+    enabled: !!assignmentId,
+  })
+}
+
+function invalidateAssignments(
+  queryClient: ReturnType<typeof useQueryClient>,
+  workspaceId: string,
+) {
+  queryClient.invalidateQueries({ queryKey: ['workspaces', workspaceId, 'assignments'] })
+  queryClient.invalidateQueries({ queryKey: queryKeys.workspace(workspaceId) })
+}
+
+export function useCreateAssignment(workspaceId: string) {
+  const queryClient = useQueryClient()
+
+  return useMutation({
+    mutationFn: (input: CreateAssignmentInput) => api.assignments.create(workspaceId, input),
+    onSuccess: () => invalidateAssignments(queryClient, workspaceId),
+  })
+}
+
+export function useUpdateAssignment(workspaceId: string) {
+  const queryClient = useQueryClient()
+
+  return useMutation({
+    mutationFn: ({ id, data }: { id: string; data: UpdateAssignmentInput }) =>
+      api.assignments.update(id, data),
+    onSuccess: (assignment) => {
+      queryClient.setQueryData(queryKeys.assignment(assignment.id), assignment)
+      invalidateAssignments(queryClient, workspaceId)
+    },
+  })
+}
+
+export function useDeleteAssignment(workspaceId: string) {
+  const queryClient = useQueryClient()
+
+  return useMutation({
+    mutationFn: (id: string) => api.assignments.remove(id),
+    onSuccess: (_result, id) => {
+      queryClient.removeQueries({ queryKey: queryKeys.assignment(id) })
+      queryClient.removeQueries({ queryKey: queryKeys.tasks(id) })
+      invalidateAssignments(queryClient, workspaceId)
+    },
+  })
 }

@@ -49,6 +49,19 @@ coverage/
 # Electron
 out/
 
+# Cloudflare worker (generated)
+worker/.wrangler/
+worker/dist/
+
+# Wrangler-generated binding types (recreate with: npm --prefix worker run types)
+worker/worker-configuration.d.ts
+
+# Playwright CLI artifacts
+.playwright-cli/
+
+# E2E artifacts
+e2e/artifacts/
+
 # Temporary files
 *.tmp
 *.temp

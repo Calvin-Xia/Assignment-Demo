@@ -8,12 +8,36 @@ import { registerMemberHandlers } from './ipc/member'
 import { registerAssignmentHandlers } from './ipc/assignment'
 import { registerTaskHandlers } from './ipc/task'
 import { registerFileHandlers } from './ipc/files'
+import { APP_ORIGIN, registerAppProtocol, registerAppScheme } from './protocol'
+
+// 必须在 app ready 之前注册，否则自定义协议不会生效
+registerAppScheme()
 
 // 初始化 electron-store
 const store = new Store<{
   deviceId: string
   nickname: string
+  apiBaseUrl: string
 }>()
+
+const DEFAULT_API_BASE_URL = 'http://127.0.0.1:8787'
+
+/**
+ * 桌面外壳现在是 Web 应用的瘦客户端：渲染层通过 HTTP 调用 Worker API，
+ * 不再使用 IPC 访问本地 SQLite。API 地址的解析优先级：
+ *   API_BASE_URL 环境变量 → electron-store 中的设置 → 本地默认值
+ * 该值通过 webPreferences.additionalArguments 传给 preload，
+ * 因此打包后也能在运行时切换环境而无需重新构建渲染层。
+ */
+function resolveApiBaseUrl(): string {
+  const fromEnv = process.env.API_BASE_URL?.trim()
+  if (fromEnv) return fromEnv.replace(/\/+$/, '')
+
+  const stored = store.get('apiBaseUrl')
+  if (stored) return stored.replace(/\/+$/, '')
+
+  return DEFAULT_API_BASE_URL
+}
 
 // 获取或生成 deviceId
 function getOrCreateDeviceId(): string {
@@ -37,6 +61,8 @@ function getOrSetNickname(nickname?: string): string {
 let mainWindow: BrowserWindow | null = null
 
 function createWindow(): void {
+  const apiBaseUrl = resolveApiBaseUrl()
+
   mainWindow = new BrowserWindow({
     width: 1400,
     height: 900,
@@ -46,6 +72,8 @@ function createWindow(): void {
       preload: path.join(__dirname, 'preload.js'),
       contextIsolation: true,
       nodeIntegration: false,
+      // preload 从 process.argv 读取，同步暴露给渲染层
+      additionalArguments: [`--api-base-url=${apiBaseUrl}`],
     },
     titleBarStyle: 'hiddenInset',
     show: false,
@@ -56,7 +84,8 @@ function createWindow(): void {
     mainWindow.loadURL(process.env.VITE_DEV_SERVER_URL)
     mainWindow.webContents.openDevTools()
   } else {
-    mainWindow.loadFile(path.join(__dirname, '../dist/index.html'))
+    // 走 app:// 协议而非 file://：ES module 无法从 file://（origin 为 null）加载
+    mainWindow.loadURL(`${APP_ORIGIN}/index.html`)
   }
 
   mainWindow.once('ready-to-show', () => {
@@ -90,10 +119,19 @@ function registerIpcHandlers(): void {
   ipcMain.handle('app:setNickname', (_event: Electron.IpcMainInvokeEvent, nickname: string) => {
     return getOrSetNickname(nickname)
   })
+
+  ipcMain.handle('app:getApiBaseUrl', () => resolveApiBaseUrl())
+
+  ipcMain.handle('app:setApiBaseUrl', (_event: Electron.IpcMainInvokeEvent, url: string) => {
+    const normalized = String(url).trim().replace(/\/+$/, '')
+    store.set('apiBaseUrl', normalized)
+    return normalized
+  })
 }
 
 // 应用生命周期
 app.whenReady().then(() => {
+  registerAppProtocol(path.join(__dirname, '..', 'dist'))
   registerIpcHandlers()
   createWindow()
 

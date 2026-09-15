@@ -1,151 +1,110 @@
-import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
-import type { Task, Resource, Comment } from '../types/api'
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { api, type CreateTaskInput, type UpdateTaskInput } from '../lib/api-client'
+import { queryKeys } from '../lib/query-keys'
+import { columnWithout, computeDropOrder } from '../lib/ordering'
+import type { Task, TaskStatusType } from '../types/api'
 
-export function useTasks(assignmentId?: string) {
-  const queryClient = useQueryClient()
-
-  const { data, isLoading } = useQuery<Task[]>({
-    queryKey: ['tasks', assignmentId],
-    queryFn: () => {
-      if (!assignmentId) throw new Error('assignmentId is required')
-      return window.api.getTasksByAssignment(assignmentId)
-    },
+export function useTasks(assignmentId: string | undefined) {
+  return useQuery({
+    queryKey: queryKeys.tasks(assignmentId ?? ''),
+    queryFn: async () => (await api.tasks.list(assignmentId!)).tasks,
     enabled: !!assignmentId,
   })
+}
 
-  const invalidateTasks = () => {
-    queryClient.invalidateQueries({ queryKey: ['tasks'] })
+function invalidateTasks(
+  queryClient: ReturnType<typeof useQueryClient>,
+  assignmentId: string | undefined,
+) {
+  if (assignmentId) {
+    queryClient.invalidateQueries({ queryKey: queryKeys.tasks(assignmentId) })
+    // 任务数变化会影响作业卡片上的进度统计
+    queryClient.invalidateQueries({ queryKey: queryKeys.assignment(assignmentId) })
   }
+}
 
-  const createTaskMutation = useMutation({
-    mutationFn: (data: {
-      assignmentId: string
-      title: string
-      description?: string
-      assigneeId?: string
-      dueAt?: number
-    }): Promise<Task> =>
-      window.api.createTask({
-        ...data,
-        description: data.description ?? null,
-        assigneeId: data.assigneeId ?? null,
-        dueAt: data.dueAt ?? null,
-        status: 'todo',
-        order: 0,
-      }),
-    onSuccess: invalidateTasks,
+export function useCreateTask(assignmentId: string) {
+  const queryClient = useQueryClient()
+
+  return useMutation({
+    mutationFn: (input: CreateTaskInput) => api.tasks.create(assignmentId, input),
+    onSuccess: () => invalidateTasks(queryClient, assignmentId),
   })
+}
 
-  const updateTaskMutation = useMutation({
-    mutationFn: (params: {
-      id: string
-      data: {
-        title?: string
-        description?: string
-        assigneeId?: string | null
-        dueAt?: number | null
+export function useUpdateTask(assignmentId: string | undefined) {
+  const queryClient = useQueryClient()
+
+  return useMutation({
+    mutationFn: ({ id, data }: { id: string; data: UpdateTaskInput }) => api.tasks.update(id, data),
+    onSuccess: () => invalidateTasks(queryClient, assignmentId),
+  })
+}
+
+export function useDeleteTask(assignmentId: string | undefined) {
+  const queryClient = useQueryClient()
+
+  return useMutation({
+    mutationFn: (id: string) => api.tasks.remove(id),
+    onSuccess: () => invalidateTasks(queryClient, assignmentId),
+  })
+}
+
+interface ReorderInput {
+  id: string
+  newOrder: number
+  status?: TaskStatusType
+}
+
+/**
+ * 拖拽排序使用乐观更新：先按本地顺序重排缓存，再发请求。
+ * 失败时回滚到快照，避免界面停留在错误顺序。
+ */
+export function useReorderTask(assignmentId: string) {
+  const queryClient = useQueryClient()
+
+  return useMutation({
+    mutationFn: ({ id, newOrder, status }: ReorderInput) => api.tasks.reorder(id, newOrder, status),
+
+    onMutate: async ({ id, newOrder, status }: ReorderInput) => {
+      await queryClient.cancelQueries({ queryKey: queryKeys.tasks(assignmentId) })
+
+      const previous = queryClient.getQueryData<Task[]>(queryKeys.tasks(assignmentId))
+
+      if (previous) {
+        queryClient.setQueryData<Task[]>(
+          queryKeys.tasks(assignmentId),
+          previous.map((task) =>
+            task.id === id
+              ? { ...task, order: newOrder, status: status ?? task.status }
+              : task,
+          ),
+        )
       }
-    }): Promise<Task> => window.api.updateTask(params.id, params.data),
-    onSuccess: invalidateTasks,
-  })
 
-  const updateTaskStatusMutation = useMutation({
-    mutationFn: (params: { id: string; status: string }): Promise<Task> =>
-      window.api.updateTaskStatus(params.id, params.status),
-    onSuccess: invalidateTasks,
-  })
+      return { previous }
+    },
 
-  const moveTaskMutation = useMutation({
-    mutationFn: (params: { id: string; status: string }): Promise<Task> =>
-      window.api.moveTask(params.id, params.status),
-    onSuccess: invalidateTasks,
-  })
-
-  const deleteTaskMutation = useMutation({
-    mutationFn: (id: string): Promise<void> => window.api.deleteTask(id),
-    onSuccess: invalidateTasks,
-  })
-
-  const reorderTasksMutation = useMutation({
-    mutationFn: (params: {
-      assignmentId: string
-      taskOrders: { id: string; order: number }[]
-    }): Promise<void> => window.api.reorderTasks(params.assignmentId, params.taskOrders),
-    onSuccess: invalidateTasks,
-  })
-
-  const addResourceMutation = useMutation({
-    mutationFn: (params: {
-      taskId: string
-      name: string
-      url: string
-      type: string
-    }): Promise<Resource> =>
-      window.api.createResource({
-        taskId: params.taskId,
-        name: params.name,
-        url: params.url,
-        filePath: null,
-        fileSize: null,
-        mimeType: null,
-        type: params.type,
-      }),
-    onSuccess: invalidateTasks,
-  })
-
-  const removeResourceMutation = useMutation({
-    mutationFn: (resourceId: string): Promise<void> =>
-      window.api.deleteResource(resourceId),
-    onSuccess: invalidateTasks,
-  })
-
-  const addCommentMutation = useMutation({
-    mutationFn: (params: {
-      taskId: string
-      memberId: string
-      content: string
-    }): Promise<Comment> =>
-      window.api.createComment({
-        taskId: params.taskId,
-        memberId: params.memberId,
-        content: params.content,
-      }),
-    onSuccess: invalidateTasks,
-  })
-
-  const removeCommentMutation = useMutation({
-    mutationFn: (commentId: string): Promise<void> =>
-      window.api.deleteComment(commentId),
-    onSuccess: invalidateTasks,
-  })
-
-  return {
-    tasks: data ?? [],
-    isLoading,
-    createTask: createTaskMutation.mutateAsync,
-    updateTask: (
-      id: string,
-      data: {
-        title?: string
-        description?: string
-        assigneeId?: string | null
-        dueAt?: number | null
+    onError: (_error, _variables, context) => {
+      if (context?.previous) {
+        queryClient.setQueryData(queryKeys.tasks(assignmentId), context.previous)
       }
-    ) => updateTaskMutation.mutateAsync({ id, data }),
-    updateTaskStatus: (id: string, status: string) =>
-      updateTaskStatusMutation.mutateAsync({ id, status }),
-    moveTask: (id: string, status: string) =>
-      moveTaskMutation.mutateAsync({ id, status }),
-    deleteTask: deleteTaskMutation.mutateAsync,
-    reorderTasks: (
-      assignmentId: string,
-      taskOrders: { id: string; order: number }[]
-    ) => reorderTasksMutation.mutateAsync({ assignmentId, taskOrders }),
-    addResource: (taskId: string, name: string, url: string, type: string = 'link') =>
-      addResourceMutation.mutateAsync({ taskId, name, url, type }),
-    removeResource: removeResourceMutation.mutateAsync,
-    addComment: (taskId: string, memberId: string, content: string) =>
-      addCommentMutation.mutateAsync({ taskId, memberId, content }),
-    removeComment: removeCommentMutation.mutateAsync,
+    },
+
+    onSettled: () => invalidateTasks(queryClient, assignmentId),
+  })
+}
+
+/** 在同一列内把任务移动到目标位置，计算相邻两项的中点 order */
+export function useMoveTask(assignmentId: string) {
+  const queryClient = useQueryClient()
+  const reorder = useReorderTask(assignmentId)
+
+  return async (taskId: string, targetStatus: TaskStatusType, targetIndex: number) => {
+    const tasks = queryClient.getQueryData<Task[]>(queryKeys.tasks(assignmentId)) ?? []
+    const column = columnWithout(tasks, targetStatus, taskId)
+    const newOrder = computeDropOrder(column, targetIndex)
+
+    await reorder.mutateAsync({ id: taskId, newOrder, status: targetStatus })
   }
 }

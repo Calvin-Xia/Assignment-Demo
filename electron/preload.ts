@@ -9,6 +9,8 @@ export interface ElectronAPI {
   getDeviceId: () => Promise<string>
   getNickname: () => Promise<string>
   setNickname: (nickname: string) => Promise<string>
+  getApiBaseUrl: () => Promise<string>
+  setApiBaseUrl: (url: string) => Promise<string>
 
   // Workspace
   createWorkspace: (filePath: string) => Promise<string>
@@ -63,12 +65,27 @@ export interface ElectronAPI {
   onEvent: (callback: (event: AppEvent) => void) => () => void
 }
 
+// 桌面外壳通过 additionalArguments 传入 API 地址，这里同步暴露给渲染层，
+// 使渲染层无需重新构建即可指向不同环境的 Worker。
+function readApiBaseUrlFromArgv(): string | undefined {
+  const prefix = '--api-base-url='
+  const arg = process.argv.find((value) => value.startsWith(prefix))
+  return arg ? arg.slice(prefix.length) : undefined
+}
+
+const apiBaseUrl = readApiBaseUrlFromArgv()
+if (apiBaseUrl) {
+  contextBridge.exposeInMainWorld('__API_BASE_URL__', apiBaseUrl)
+}
+
 // 暴露 API 到 window
 contextBridge.exposeInMainWorld('api', {
   // App 信息
   getDeviceId: () => ipcRenderer.invoke('app:getDeviceId'),
   getNickname: () => ipcRenderer.invoke('app:getNickname'),
   setNickname: (nickname: string) => ipcRenderer.invoke('app:setNickname', nickname),
+  getApiBaseUrl: () => ipcRenderer.invoke('app:getApiBaseUrl'),
+  setApiBaseUrl: (url: string) => ipcRenderer.invoke('app:setApiBaseUrl', url),
 
   // Workspace
   createWorkspace: (filePath: string) => ipcRenderer.invoke('workspace:create', filePath),

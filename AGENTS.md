@@ -2,112 +2,155 @@
 
 ## Project Overview
 
-Electron desktop app for university group assignment collaboration with Kanban board.
-Tech: Electron + React 18 + Vite + TypeScript + SQLite (better-sqlite3) + Drizzle ORM + Tailwind + shadcn/ui
+Cloudflare-based web app for university group assignment collaboration with a Kanban board.
+
+**Stack**: React 18 + Vite + TypeScript + Tailwind + shadcn/ui (frontend) → Cloudflare Workers + Hono (API) → Cloudflare D1 + Drizzle ORM (data) → Cloudflare R2 (files).
+
+> The renderer does not use Electron IPC. All data flows through the HTTP API in `src/lib/api-client.ts`.
+> `electron/` is a thin client: it loads the same built renderer over `app://` and injects the API base URL
+> at runtime (`API_BASE_URL` env → electron-store → local default). Its legacy `ipc/*.ts` handlers
+> (local SQLite) are still present but unreachable from the renderer.
 
 ## Architecture
 
 ```
-├── electron/           # Main process (Node.js, CommonJS)
-│   ├── main.ts         # Entry point, window creation, IPC registration
-│   ├── preload.ts      # contextBridge - exposes window.api to renderer
-│   ├── db/             # Database layer
-│   │   ├── index.ts    # Connection management, manual table init
-│   │   ├── schema.ts   # Drizzle schema definitions
-│   │   └── migrations/ # Drizzle-generated migrations
-│   └── ipc/            # IPC handlers (workspace, member, assignment, task)
-├── src/                # Renderer process (React, ESM)
-│   ├── pages/          # Route components (home, workspace, board, assignment)
-│   ├── hooks/          # Custom hooks wrapping window.api calls
-│   ├── components/ui/  # shadcn/ui components
-│   ├── types/          # TypeScript types for renderer
-│   │   ├── api.ts      # Data interfaces (Member, Assignment, Task, etc.)
-│   │   └── electron.d.ts # window.api type declarations
-│   └── lib/utils.ts    # Utility functions
+├── worker/                 # Cloudflare Workers API
+│   ├── src/
+│   │   ├── index.ts        # App entry: CORS allow-list, route mounting, 404/500 JSON
+│   │   ├── routes/         # auth, workspaces, assignments, tasks, comments, resources
+│   │   ├── lib/
+│   │   │   ├── access.ts   # Workspace-role resolution + ownership chain (task→assignment→workspace)
+│   │   │   ├── validate.ts # Input coercion; `pickField` distinguishes absent vs explicit null
+│   │   │   ├── invite.ts   # 6-char invite codes (ambiguity-free alphabet)
+│   │   │   ├── crypto.ts   # PBKDF2-SHA256 password hashing (NOT plain SHA-256)
+│   │   │   ├── session.ts  # Session create/validate/soft-delete
+│   │   │   └── http.ts     # Error helpers, `requireParam`, `withValidation`
+│   │   ├── middleware/auth.ts
+│   │   └── db/schema.ts    # Drizzle schema (single source of truth)
+│   ├── drizzle/migrations/ # Generated D1 migrations
+│   └── test/               # Vitest + workerd integration tests
+├── src/                    # React frontend
+│   ├── pages/              # Route components
+│   ├── components/         # task-detail-dialog, app-shell, copy-button, ui/
+│   ├── hooks/              # React Query hooks (one file per resource)
+│   ├── lib/                # api-client, query-keys, ordering, utils
+│   └── types/api.ts        # Types mirroring API responses
+├── e2e/                    # Playwright suites (web, static-host, desktop) + server orchestration
+├── movement/               # Refactor plan + verified acceptance checklists
+└── electron/               # Desktop shell — thin client to the Worker API (app:// protocol)
 ```
 
 ## Critical Commands
 
 ```bash
-npm run dev            # Start dev (builds electron first, then vite + electron)
-npm run build          # Build both vite and electron
-npm run build:electron # Build electron only (tsc + vite preload)
-npm run build:vite     # Build renderer only (tsc + vite)
-npm run db:generate    # Generate Drizzle migration from schema changes
-npm run db:migrate     # Run pending migrations
-npm run dist:win       # Build Windows installer (NSIS)
+npm install && npm --prefix worker install   # install both package trees
+npm run worker:migrate:local                 # create local D1 schema (required before dev/test)
+
+npm run dev            # Worker (127.0.0.1:8787) + frontend (127.0.0.1:5175) together
+npm run dev:worker     # API only
+npm run dev:vite       # frontend only
+
+npm run typecheck      # renderer + worker
+npm run test           # web unit tests + worker API tests
+npm run test:web       # Vitest + jsdom
+npm run test:worker    # Vitest + workerd + local D1/R2
+npm run test:e2e       # Playwright (requires both servers running)
+npm run test:all       # typecheck + all tests + e2e
+
+npm run build          # production frontend build
+
+# Worker deploy (needs a Cloudflare account)
+npm --prefix worker run db:generate       # regenerate migration after schema change
+npm --prefix worker run db:migrate:remote
+npm --prefix worker run deploy
 ```
 
-## Two TypeScript Configs
+## The Three TypeScript Configs
 
-- `tsconfig.json` - Renderer: ESM, bundler resolution, `@/*` → `src/*`
-- `electron/tsconfig.json` - Main process: CommonJS, node resolution, output to `dist-electron/`
+- `tsconfig.json` — Renderer: ESM, bundler resolution, `@/*` → `src/*`
+- `worker/tsconfig.json` — Worker: `@cloudflare/vitest-pool-workers` + wrangler-generated globals
+- `electron/tsconfig.json` — Legacy main process: CommonJS
 
-Path aliases: `@/*` maps to `src/*`, `@electron/*` maps to `electron/*`
+Path aliases: `@/*` → `src/*`. The renderer has **no** `@electron/*` alias anymore.
 
-## IPC Communication Pattern
+## Worker Binding Types
 
-1. Preload (`electron/preload.ts`) exposes `window.api` via `contextBridge`
-2. Main process handlers in `electron/ipc/*.ts` register with `ipcMain.handle()`
-3. Renderer calls `window.api.methodName()` which invokes `ipcRenderer.invoke()`
-4. **Never import electron/ code directly in src/** - use IPC only
+`worker/worker-configuration.d.ts` is **generated** by `npm --prefix worker run types` (i.e. `wrangler types`)
+and is gitignored. Do not hand-edit it, and do not re-add `@cloudflare/workers-types` — the generated file
+supersedes it. After changing `wrangler.toml`, re-run `types`.
 
-## Database
+## Testing Conventions
 
-- SQLite database stored as `.db` files (user chooses location via dialog)
-- Connection managed in `electron/db/index.ts` with WAL mode enabled
-- **Tables initialized manually** in `initializeTables()` AND via Drizzle migrations
-- Schema changes require both: update `electron/db/schema.ts` then run `db:generate`
+- **Worker tests** run inside real `workerd` via `@cloudflare/vitest-pool-workers`. `worker/vitest.config.ts`
+  uses the vitest 4 API (`cloudflareTest` plugin) — **not** the removed `defineWorkersConfig`.
+  Each test file replays migrations once via `test/apply-migrations.ts`, and isolated storage gives every
+  test a clean database. Helpers in `worker/test/helpers.ts` (`post`/`get`/`put`/`del`/`upload`/`registerUser`/`createWorkspace`).
+- **Frontend tests** are pure-logic unit tests (Vitest + jsdom). The drag-ordering math lives in
+  `src/lib/ordering.ts` specifically so it can be tested without a DOM.
+- **E2E** (`e2e/run.mjs`) drives real Chromium against the real Worker. Add `data-testid` to new interactive
+  board elements rather than relying on text/class selectors.
+- **Static-host regression** (`e2e/static-host.mjs`) serves `dist/` with `_redirects` semantics and enters
+  deep links directly. This is the only suite that catches broken asset paths on static hosting — do not
+  remove it. It fails if `base` is ever set to a relative value.
+- **Desktop E2E** (`e2e/desktop.mjs`) drives the real Electron app via Playwright's `_electron`.
+- `npm run test:all` runs everything; `node e2e/with-servers.mjs --all` runs both E2E suites against one
+  pair of server processes.
 
-### Timestamp Convention
+## Data Conventions
 
-All timestamps are **Unix seconds** (not milliseconds). Use `Math.floor(Date.now() / 1000)` for new timestamps. See `formatDate()` in `src/lib/utils.ts` for conversion.
+- **Timestamps are Unix seconds** (`Math.floor(Date.now() / 1000)`). `formatDate()` in `src/lib/utils.ts` converts.
+- **`isArchived` is `0 | 1`** from the API, not a boolean — use the `isArchived()` helper in `src/types/api.ts`.
+- **`order` is REAL.** The physical column is `sort_order` (`order` is a SQL keyword); the API field is `order`.
+  Drag-and-drop inserts at the midpoint of neighbouring orders so a drag never rewrites the whole column.
 
-## Data Model
+## Security Invariants
 
-- **Members** - identified by deviceId (UUID from electron-store), have nickname
-- **Assignments** - group of tasks, has title/description/deadline/courseName
-- **Tasks** - belong to assignment, status: todo/in_progress/review/done, has order (REAL for drag sorting)
-- **Resources** - links attached to tasks
-- **Comments** - on tasks, by members
+Keep these intact when editing:
 
-## Custom Hooks (src/hooks/)
+1. **Passwords use PBKDF2-SHA256** with a per-user salt and constant-time comparison. Never downgrade to a bare hash.
+2. **Login returns an identical message for unknown user and wrong password** (no user enumeration).
+3. **Logout soft-deletes only the current session**; other devices' sessions must stay valid.
+4. **`fileKey` (the R2 object path) is never returned to clients.** Files are addressed by resource id and
+   downloaded through an authenticated endpoint that checks workspace membership.
+5. **Auth middleware is mounted per route**, never as `router.use('*')` on a router mounted at `/api` — a
+   catch-all makes every unknown `/api/*` path return 401 instead of 404.
+6. **Authorization goes through `src/lib/access.ts`** so the ownership chain is resolved in one place.
+   Distinguish 404 (resource missing) from 403 (not a member).
+7. **Deletes clean up children explicitly** — do not rely on D1 enforcing `ON DELETE CASCADE`.
 
-- `useWorkspace()` - create/open/close .db files, recent list in localStorage
-- `useMember()` - device identity via electron-store, nickname management
-- `useAssignments()` - CRUD for assignments
-- `useTasks()` - CRUD for tasks, resources, comments
+## Common Pitfalls
 
-## UI Components
+- Do not use `body.a ?? body.b` to read an optional field that can be explicitly `null`: `??` collapses a
+  deliberate `null` into `undefined`. Use `pickField(body, 'a', 'b')` from `worker/src/lib/validate.ts`.
+- Remember to mount new Worker routers in `worker/src/index.ts` and give every route its `authMiddleware`.
+- `c.req.param('x')` is typed `string | undefined`; use `requireParam(c, 'x')`.
+- The frontend dev server is pinned to `127.0.0.1:5175` with `strictPort: true`. If it "moves" ports, the
+  Worker CORS allow-list and the e2e script will silently break — check for a stale process instead of
+  allowing the port change.
+- CORS origins come from the `CORS_ORIGINS` var in `wrangler.toml`. Update it when the deployed origin changes.
+  It must also list the desktop shell's origin, `app://bundle`.
+- **`vite.config.ts` must keep `base: '/'` (absolute).** With a relative base, deep links served via SPA
+  fallback (`/workspace/:id/board/:aid`) resolve `./assets/...` against the deep path and the page goes
+  blank on static hosting. `npm run test:static` guards this — if you "fix" it back to `'./'`, that test
+  will fail (correctly).
+- **Never load the built renderer over `file://`.** Chromium blocks ES modules from a `null` origin, so the
+  window renders blank. The desktop shell serves `dist/` over a privileged `app://` scheme instead
+  (`electron/protocol.ts`), which also means `registerAppScheme()` must be called before `app.whenReady()`.
 
-Using shadcn/ui (Radix primitives + Tailwind). Components in `src/components/ui/`:
-- Button, Card, Dialog, Input, Textarea, Select, Badge, DropdownMenu
+## Adding a New Feature
 
-## Known Quirks
-
-1. **board-page.tsx imports TaskStatus from electron/db/schema** - this is a cross-boundary import that works due to bundling but should be avoided for new code
-2. **Recent workspaces** stored in renderer's localStorage (key: `recent-workspaces`), not in electron-store
-3. **deviceId** persisted in electron-store, survives app restarts
-4. **No tests** - no test framework configured
-5. **No linter** - only prettier for formatting (semi: false, singleQuote: true)
+1. Add/adjust tables in `worker/src/db/schema.ts`, then `npm --prefix worker run db:generate`.
+2. Add the route in `worker/src/routes/`, resolving access through `src/lib/access.ts`, and mount it in
+   `worker/src/index.ts` with `authMiddleware`.
+3. Add API integration tests in `worker/test/`.
+4. Add types to `src/types/api.ts` and the method to `src/lib/api-client.ts`.
+5. Add a React Query hook in `src/hooks/` using `queryKeys` from `src/lib/query-keys.ts`.
+6. Use the hook in a page/component; add `data-testid` if the e2e suite needs to interact with it.
+7. Run `npm run test:all`.
 
 ## Formatting
 
 - Prettier: no semicolons, single quotes, 100 char width, trailing commas (es5)
 - EditorConfig: LF line endings, 2-space indent
-- Tailwind: use `cn()` utility from `src/lib/utils.ts` for conditional classes
-
-## Adding New Features
-
-1. Define types in `src/types/api.ts` (for renderer) and optionally in `electron/db/schema.ts` (for DB)
-2. Add IPC handler in `electron/ipc/` and register in `electron/main.ts`
-3. Expose method in `electron/preload.ts` and add to `ElectronAPI` type
-4. Create/update hook in `src/hooks/` to wrap the API call
-5. Use hook in page components
-
-## Common Pitfalls
-
-- Don't import from `electron/` in `src/` files - use IPC
-- Don't use milliseconds for timestamps - use Unix seconds
-- Remember to register new IPC handlers in `electron/main.ts`
-- Keep preload.ts ElectronAPI type in sync with actual implementations
+- Tailwind: use `cn()` from `src/lib/utils.ts` for conditional classes
+- No linter is configured; `npm run typecheck` is the static gate.
